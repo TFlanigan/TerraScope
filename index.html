@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>TerraScope</title>
+
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+<style>
+  :root {
+    --bg: #11151c;
+    --panel: #1a212c;
+    --panel-2: #222c39;
+    --line: #2e3a4a;
+    --text: #e6edf3;
+    --muted: #8b9bb0;
+    --accent: #5ec8ff;
+    --grey-out: #4a4f57;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+
+  #map { position: absolute; inset: 0; }
+
+  /* ---------- Control panel ---------- */
+  #panel {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    width: 300px;
+    background: rgba(26, 33, 44, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px;
+    z-index: 5;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.45);
+  }
+
+  #panel h1 {
+    font-size: 15px;
+    letter-spacing: 0.5px;
+    margin: 0 0 2px;
+    font-weight: 600;
+  }
+  #panel .sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 16px;
+    line-height: 1.4;
+  }
+
+  .row { margin-bottom: 14px; }
+  .row label {
+    display: block;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  .readout {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 4px;
+  }
+  .readout b { color: var(--accent); font-weight: 600; }
+
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .btnrow { display: flex; gap: 8px; }
+  button {
+    flex: 1;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 9px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: #2b3848; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #06121c; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #7ad3ff; }
+
+  .units { display: flex; gap: 6px; }
+  .units button { padding: 6px; font-size: 11px; }
+  .units button.active { background: var(--accent); color: #06121c; border-color: var(--accent); font-weight: 600; }
+
+  /* ---------- Legend ---------- */
+  #legend {
+    position: absolute;
+    bottom: 24px;
+    left: 16px;
+    width: 300px;
+    background: rgba(26, 33, 44, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    z-index: 5;
+    font-size: 11px;
+  }
+  #gradientBar {
+    height: 14px;
+    border-radius: 4px;
+    margin: 6px 0 4px;
+    border: 1px solid var(--line);
+  }
+  #legendLabels { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #legendGrey { display:flex; align-items:center; gap:6px; margin-top:8px; color: var(--muted); }
+  #legendGrey i { width:14px; height:14px; border-radius:3px; background: var(--grey-out); display:inline-block; border:1px solid var(--line); }
+
+  #status {
+    position:absolute; top:16px; right:16px; z-index:5;
+    background: rgba(26,33,44,0.9); border:1px solid var(--line);
+    border-radius: 8px; padding:7px 12px; font-size:11px; color: var(--muted);
+  }
+  #status b { color: var(--accent); }
+
+  .hint { font-size: 10px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+
+  #debug {
+    position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+    z-index: 5;
+    background: rgba(26,33,44,0.9); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 12px;
+    font-size: 11px; color: var(--muted);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  #debug b { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <h1>TerraScope</h1>
+  <div class="sub">Color-mapped terrain from open AWS Terrain Tiles. Pan/zoom, then auto-fit the range to what's on screen.</div>
+
+  <div class="row">
+    <label>Units</label>
+    <div class="units">
+      <button id="unitM" class="active">Meters</button>
+      <button id="unitFt">Feet</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="readout"><span>Min elevation</span><b id="minVal">0</b></div>
+    <input type="range" id="minSlider" min="0" max="9000" value="0" step="1" />
+  </div>
+
+  <div class="row">
+    <div class="readout"><span>Max elevation</span><b id="maxVal">3000</b></div>
+    <input type="range" id="maxSlider" min="0" max="9000" value="3000" step="1" />
+  </div>
+
+  <div class="row btnrow">
+    <button id="fitBtn" class="primary">Auto-fit to view</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+
+  <div class="hint">Anything below the min (or above the max) is greyed out. "Auto-fit" samples the elevations currently visible and snaps the range to them — like your Miami example.</div>
+</div>
+
+<div id="legend">
+  <div>Elevation gradient</div>
+  <div id="gradientBar"></div>
+  <div id="legendLabels"><span id="legLow">0</span><span id="legHigh">3000</span></div>
+  <div id="legendGrey"><i></i> Outside range (greyed out)</div>
+</div>
+
+<div id="status">Sampled range: <b id="sampledRange">—</b></div>
+
+<div id="debug">zoom <b id="dbgZoom">—</b> · lat <b id="dbgLat">—</b> · lon <b id="dbgLon">—</b></div>
+
+<script>
+/* =========================================================================
+   Elevation Explorer
+   - Base map: free OSM raster tiles (via MapLibre raster source)
+   - Elevation: AWS Terrain Tiles, Terrarium encoding (no API key needed)
+       https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png
+       decode: elevation_m = (R*256 + G + B/256) - 32768
+   - A custom canvas layer reads the terrarium tiles for the current view,
+     decodes elevation per-pixel, and paints a color gradient. Pixels outside
+     the user's [min,max] range are greyed out.
+   ========================================================================= */
+
+const TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
+
+// ---- Color gradient (low -> high). Perceptually-ordered "terrain" ramp. ----
+const RAMP = [
+  [0.00, [ 32,  80, 140]],  // deep / low  (blue)
+  [0.20, [ 46, 150, 130]],  // teal
+  [0.40, [ 90, 180,  90]],  // green
+  [0.60, [220, 210, 110]],  // yellow
+  [0.80, [200, 130,  70]],  // orange-brown
+  [1.00, [245, 245, 250]],  // peaks (near white)
+];
+const GREY = [74, 79, 87];
+
+function rampColor(t) {
+  t = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < RAMP.length; i++) {
+    if (t <= RAMP[i][0]) {
+      const [t0, c0] = RAMP[i-1], [t1, c1] = RAMP[i];
+      const f = (t - t0) / (t1 - t0);
+      return [
+        Math.round(c0[0] + (c1[0]-c0[0])*f),
+        Math.round(c0[1] + (c1[1]-c0[1])*f),
+        Math.round(c0[2] + (c1[2]-c0[2])*f),
+      ];
+    }
+  }
+  return RAMP[RAMP.length-1][1];
+}
+
+// ---- State ----
+let MIN_M = 0;     // current range in METERS (internal canonical unit)
+let MAX_M = 3000;
+// Dynamic slider bounds (meters). These track the sampled view so the slider
+// throw maps to elevations actually present, not the whole 0–9000 m planet.
+let SLIDER_LO_M = 0;
+let SLIDER_HI_M = 3000;
+let useFeet = false;
+const M_TO_FT = 3.28084;
+
+// ---- Base map style: OSM raster ----
+const style = {
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
+              "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
+              "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "© OpenStreetMap contributors · Elevation: AWS Terrain Tiles"
+    }
+  },
+  layers: [
+    { id: "osm", type: "raster", source: "osm",
+      paint: { "raster-saturation": -0.6, "raster-brightness-max": 0.9 } }
+  ]
+};
+
+const map = new maplibregl.Map({
+  container: "map",
+  style,
+  center: [-80.19, 25.77],   // Miami, per the worked example
+  zoom: 9,
+});
+map.addControl(new maplibregl.NavigationControl(), "bottom-right");
+
+// =========================================================================
+//  Custom canvas overlay that decodes terrarium tiles & paints elevation
+// =========================================================================
+class ElevationLayer {
+  constructor() {
+    this.id = "elevation-overlay";
+    this.type = "custom";
+    this.renderingMode = "2d";
+    this.tileCache = new Map();   // key -> {img, data} decoded ImageData
+    this.lastSampled = null;
+    // Map state captured at the last full repaint. Used to translate/scale the
+    // overlay so it tracks the map live while a pan/zoom gesture is in flight.
+    this.painted = null;
+  }
+
+  onAdd(map, gl) {
+    this.map = map;
+    this.canvas = document.createElement("canvas");
+    this.ctx = this.canvas.getContext("2d");
+    this.glcanvas = map.getCanvas();
+    // We draw into our own 2D canvas then blit as an image via a DOM overlay.
+    this.overlay = document.createElement("canvas");
+    this.overlay.style.position = "absolute";
+    this.overlay.style.inset = "0";
+    this.overlay.style.pointerEvents = "none";
+    this.overlay.style.zIndex = "2";
+    map.getCanvasContainer().appendChild(this.overlay);
+    this.octx = this.overlay.getContext("2d");
+    // Scale about the overlay's centre, which corresponds to the painted map
+    // centre's on-screen position at paint time.
+    this.overlay.style.transformOrigin = "50% 50%";
+  }
+
+  // While the map moves, the overlay was painted for an older map state. Instead
+  // of repainting every frame (expensive), translate + scale the existing bitmap
+  // so it stays glued to the terrain. Cleared on the next full repaint.
+  syncTransform() {
+    if (!this.painted) return;
+    const map = this.map;
+    const w = this.overlay.width, h = this.overlay.height;
+    const c = map.project(this.painted.center);       // painted centre, now
+    const scale = Math.pow(2, map.getZoom() - this.painted.zoom);
+    const dx = c.x - w / 2;
+    const dy = c.y - h / 2;
+    this.overlay.style.transform =
+      `translate(${dx}px, ${dy}px) scale(${scale})`;
+  }
+
+  // Inspect a single point: resolve the terrarium tile + pixel under lng/lat,
+  // read its raw RGB bytes, and decode the elevation. For debugging bad data.
+  async inspectAt(lng, lat) {
+    const z = this.pickZoom();
+    const n = Math.pow(2, z);
+    const sx = (lng + 180) / 360 * n;
+    const r = lat * Math.PI / 180;
+    const sy = (1 - Math.log(Math.tan(r) + 1/Math.cos(r)) / Math.PI) / 2 * n;
+    const tx = Math.floor(sx), ty = Math.floor(sy);
+    const ix = Math.min(255, Math.floor((sx - tx) * 256));
+    const iy = Math.min(255, Math.floor((sy - ty) * 256));
+    const wx = ((tx % n) + n) % n; // wrap longitude
+    const url = `${TERRARIUM_URL}/${z}/${wx}/${ty}.png`;
+
+    const rgb = await new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = 256; c.height = 256;
+        const cx = c.getContext("2d");
+        cx.drawImage(img, 0, 0, 256, 256);
+        try { const d = cx.getImageData(ix, iy, 1, 1).data; resolve([d[0], d[1], d[2]]); }
+        catch (e) { resolve(null); }   // CORS taint guard
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+
+    const elev = rgb ? (rgb[0] * 256 + rgb[1] + rgb[2] / 256) - 32768 : null;
+    return { z, x: wx, y: ty, ix, iy, url, rgb, elev, lng, lat };
+  }
+
+  // Decode one terrarium tile to a Float32 elevation grid (256x256)
+  async loadTile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    if (this.tileCache.has(key)) return this.tileCache.get(key);
+
+    const n = Math.pow(2, z);
+    const wx = ((x % n) + n) % n; // wrap longitude
+    const url = `${TERRARIUM_URL}/${z}/${wx}/${y}.png`;
+
+    const promise = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = 256; c.height = 256;
+        const cx = c.getContext("2d");
+        cx.drawImage(img, 0, 0, 256, 256);
+        let data;
+        try { data = cx.getImageData(0, 0, 256, 256).data; }
+        catch (e) { resolve(null); return; }   // CORS taint guard
+        const elev = new Float32Array(256 * 256);
+        for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+          elev[p] = (data[i] * 256 + data[i+1] + data[i+2] / 256) - 32768;
+        }
+        resolve(elev);
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+    this.tileCache.set(key, promise);
+    return promise;
+  }
+
+  // Which terrarium zoom to use (cap so tiles stay available & light)
+  pickZoom() {
+    return Math.min(12, Math.max(2, Math.round(this.map.getZoom())));
+  }
+
+  // Sample visible elevations and return {min,max}
+  async sampleVisible() {
+    const z = this.pickZoom();
+    const b = this.map.getBounds();
+    const tiles = this.visibleTiles(z, b);
+    let min = Infinity, max = -Infinity;
+    await Promise.all(tiles.map(async (t) => {
+      const elev = await this.loadTile(z, t.x, t.y);
+      if (!elev) return;
+      for (let i = 0; i < elev.length; i += 7) { // stride sample for speed
+        const e = elev[i];
+        if (e > -1000 && e < 9000) { if (e < min) min = e; if (e > max) max = e; }
+      }
+    }));
+    if (!isFinite(min)) return null;
+    return { min: Math.floor(min), max: Math.ceil(max) };
+  }
+
+  visibleTiles(z, bounds) {
+    const lng2x = (lng) => Math.floor((lng + 180) / 360 * Math.pow(2, z));
+    const lat2y = (lat) => {
+      const r = lat * Math.PI / 180;
+      return Math.floor((1 - Math.log(Math.tan(r) + 1/Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z));
+    };
+    const x0 = lng2x(bounds.getWest()),  x1 = lng2x(bounds.getEast());
+    const y0 = lat2y(bounds.getNorth()), y1 = lat2y(bounds.getSouth());
+    const tiles = [];
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        tiles.push({ x, y });
+    return tiles;
+  }
+
+  // Paint the elevation coloring for the current view
+  async repaint() {
+    const map = this.map;
+    const w = map.getCanvas().clientWidth;
+    const h = map.getCanvas().clientHeight;
+    this.overlay.width = w; this.overlay.height = h;
+
+    const z = this.pickZoom();
+    const b = map.getBounds();
+    const tiles = this.visibleTiles(z, b);
+    const n = Math.pow(2, z);
+
+    const img = this.octx.createImageData(w, h);
+    const out = img.data;
+
+    // For each screen pixel, find lng/lat -> tile -> elevation. To keep it
+    // light we precompute decoded tiles, then map each pixel.
+    const decoded = {};
+    await Promise.all(tiles.map(async (t) => {
+      decoded[`${t.x}/${t.y}`] = await this.loadTile(z, t.x, t.y);
+    }));
+
+    const range = (MAX_M - MIN_M) || 1;
+
+    for (let py = 0; py < h; py += 2) {
+      for (let px = 0; px < w; px += 2) {
+        const ll = map.unproject([px, py]);
+        // global pixel coords at zoom z
+        const sx = (ll.lng + 180) / 360 * n;
+        const r = ll.lat * Math.PI / 180;
+        const sy = (1 - Math.log(Math.tan(r) + 1/Math.cos(r)) / Math.PI) / 2 * n;
+        const tx = Math.floor(sx), ty = Math.floor(sy);
+        const elev = decoded[`${tx}/${ty}`];
+        let col;
+        if (!elev) { col = null; }
+        else {
+          const ix = Math.min(255, Math.floor((sx - tx) * 256));
+          const iy = Math.min(255, Math.floor((sy - ty) * 256));
+          const e = elev[iy * 256 + ix];
+          if (e < MIN_M || e > MAX_M) col = GREY;
+          else col = rampColor((e - MIN_M) / range);
+        }
+        // fill a 2x2 block
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            const X = px + dx, Y = py + dy;
+            if (X >= w || Y >= h) continue;
+            const o = (Y * w + X) * 4;
+            if (col) { out[o]=col[0]; out[o+1]=col[1]; out[o+2]=col[2]; out[o+3]=160; }
+            else { out[o+3]=0; }
+          }
+        }
+      }
+    }
+    this.octx.putImageData(img, 0, 0);
+
+    // --- Debug: draw each elevation tile's outline + z/x/y label ---
+    const tileNW = (tx, ty) => {
+      const lng = tx / n * 360 - 180;
+      const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI;
+      return map.project([lng, lat]);
+    };
+    this.octx.save();
+    this.octx.strokeStyle = "rgba(94,200,255,0.55)";
+    this.octx.lineWidth = 1;
+    this.octx.font = "11px monospace";
+    this.octx.textBaseline = "top";
+    for (const t of tiles) {
+      const p0 = tileNW(t.x, t.y);
+      const p1 = tileNW(t.x + 1, t.y + 1);
+      this.octx.strokeRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+      const wx = ((t.x % n) + n) % n; // wrapped x, matches the fetched tile
+      const label = `z${z} ${wx}/${t.y}`;
+      const lx = p0.x + 4, ly = p0.y + 4;
+      const tw = this.octx.measureText(label).width;
+      this.octx.fillStyle = "rgba(6,18,28,0.8)";
+      this.octx.fillRect(lx - 2, ly - 1, tw + 4, 13);
+      this.octx.fillStyle = "#9fe3ff";
+      this.octx.fillText(label, lx, ly);
+    }
+    this.octx.restore();
+
+    // The bitmap now matches the current map state exactly: drop any live-move
+    // transform and remember this state so future moves can track from here.
+    this.painted = { center: map.getCenter(), zoom: map.getZoom() };
+    this.overlay.style.transform = "";
+  }
+
+  render() { /* repaint is triggered manually on moveend */ }
+}
+
+const elevLayer = new ElevationLayer();
+
+map.on("load", () => {
+  map.addLayer(elevLayer);
+  refreshAll(true);
+  updateDebug();
+});
+map.on("move", () => { elevLayer.syncTransform(); updateDebug(); });
+map.on("moveend", () => refreshAll(false));
+
+// ---- Right-click: inspect terrarium tile data under the cursor ----
+let inspectPopup = null;   // single reusable popup; replaced on each click
+map.on("contextmenu", async (e) => {
+  if (inspectPopup) inspectPopup.remove();
+  const popup = new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
+    .setLngLat(e.lngLat)
+    .setHTML('<div style="font:12px monospace;color:#06121c">Reading tile…</div>')
+    .addTo(map);
+  inspectPopup = popup;
+
+  const d = await elevLayer.inspectAt(e.lngLat.lng, e.lngLat.lat);
+
+  let body;
+  if (!d.rgb) {
+    body = '<b style="color:#b00">No tile data</b><br>(failed to load / CORS)';
+  } else {
+    const ft = Math.round(d.elev * M_TO_FT);
+    const flat = d.lat.toFixed(5), flng = d.lng.toFixed(5);
+    body =
+      `<b>Elevation</b>: ${d.elev.toFixed(1)} m / ${ft.toLocaleString()} ft<br>` +
+      `<b>RGB</b>: ${d.rgb[0]}, ${d.rgb[1]}, ${d.rgb[2]}<br>` +
+      `<b>Tile</b>: z${d.z} / x${d.x} / y${d.y}<br>` +
+      `<b>Pixel</b>: ${d.ix}, ${d.iy}<br>` +
+      `<b>Lat/Lon</b>: ${flat}, ${flng}<br>` +
+      `<a href="${d.url}" target="_blank" style="color:#0b6">open tile PNG ↗</a>`;
+  }
+  popup.setHTML(`<div style="font:12px/1.6 monospace;color:#06121c">${body}</div>`);
+});
+
+// ---- Debug readout: center coords + zoom ----
+const dbgZoom = document.getElementById("dbgZoom");
+const dbgLat = document.getElementById("dbgLat");
+const dbgLon = document.getElementById("dbgLon");
+function updateDebug() {
+  const c = map.getCenter();
+  dbgZoom.textContent = map.getZoom().toFixed(2);
+  dbgLat.textContent = c.lat.toFixed(5);
+  dbgLon.textContent = c.lng.toFixed(5);
+}
+
+// =========================================================================
+//  UI wiring
+// =========================================================================
+const minSlider = document.getElementById("minSlider");
+const maxSlider = document.getElementById("maxSlider");
+const minVal = document.getElementById("minVal");
+const maxVal = document.getElementById("maxVal");
+const sampledRangeEl = document.getElementById("sampledRange");
+
+function fmt(m) {
+  const v = useFeet ? Math.round(m * M_TO_FT) : Math.round(m);
+  return v.toLocaleString() + (useFeet ? " ft" : " m");
+}
+
+// Derive padded slider bounds (in meters) from a sampled {min,max} range so
+// the slider throw covers the local terrain plus a little headroom.
+function setSliderBounds(sampleMin, sampleMax) {
+  const span = Math.max(sampleMax - sampleMin, 50); // floor so flat areas still have throw
+  const pad = span * 0.15;
+  SLIDER_LO_M = Math.floor(sampleMin - pad);
+  SLIDER_HI_M = Math.ceil(sampleMax + pad);
+  // Choose a sensible integer step: ~500 steps across the range, min 1 unit.
+  const stepM = Math.max((SLIDER_HI_M - SLIDER_LO_M) / 500, 0.1);
+  minSlider.dataset.stepM = stepM;
+  maxSlider.dataset.stepM = stepM;
+}
+
+function syncSlidersToUnits() {
+  // Sliders operate in DISPLAY units; bounds come from the dynamic m range.
+  const toDisp = (m) => useFeet ? m * M_TO_FT : m;
+  const lo = Math.round(toDisp(SLIDER_LO_M));
+  const hi = Math.round(toDisp(SLIDER_HI_M));
+  const stepM = parseFloat(minSlider.dataset.stepM || "1");
+  const stepDisp = Math.max(1, Math.round(toDisp(stepM)));
+  [minSlider, maxSlider].forEach(s => { s.min = lo; s.max = hi; s.step = stepDisp; });
+  minSlider.value = Math.round(toDisp(MIN_M));
+  maxSlider.value = Math.round(toDisp(MAX_M));
+}
+
+function readSlidersToMeters() {
+  const toM = (v) => useFeet ? (+v) / M_TO_FT : (+v);
+  MIN_M = toM(minSlider.value);
+  MAX_M = toM(maxSlider.value);
+  if (MIN_M > MAX_M) { // keep ordered
+    if (document.activeElement === minSlider) MAX_M = MIN_M;
+    else MIN_M = MAX_M;
+    syncSlidersToUnits();
+  }
+}
+
+function updateLabels() {
+  minVal.textContent = fmt(MIN_M);
+  maxVal.textContent = fmt(MAX_M);
+  document.getElementById("legLow").textContent = fmt(MIN_M);
+  document.getElementById("legHigh").textContent = fmt(MAX_M);
+}
+
+function buildGradientBar() {
+  const stops = RAMP.map(([t, c]) => `rgb(${c[0]},${c[1]},${c[2]}) ${Math.round(t*100)}%`);
+  document.getElementById("gradientBar").style.background =
+    `linear-gradient(90deg, ${stops.join(", ")})`;
+}
+
+async function refreshAll(doSample) {
+  if (doSample) {
+    const s = await elevLayer.sampleVisible();
+    if (s) {
+      elevLayer.lastSampled = s;
+      MIN_M = s.min; MAX_M = s.max;
+      setSliderBounds(s.min, s.max);
+      sampledRangeEl.textContent = `${fmt(s.min)} – ${fmt(s.max)}`;
+      syncSlidersToUnits();
+    }
+  }
+  updateLabels();
+  await elevLayer.repaint();
+}
+
+minSlider.addEventListener("input", () => { readSlidersToMeters(); updateLabels(); });
+minSlider.addEventListener("change", () => elevLayer.repaint());
+maxSlider.addEventListener("input", () => { readSlidersToMeters(); updateLabels(); });
+maxSlider.addEventListener("change", () => elevLayer.repaint());
+
+document.getElementById("fitBtn").addEventListener("click", async () => {
+  const s = await elevLayer.sampleVisible();
+  if (s) {
+    elevLayer.lastSampled = s;
+    MIN_M = s.min; MAX_M = s.max;
+    setSliderBounds(s.min, s.max);
+    sampledRangeEl.textContent = `${fmt(s.min)} – ${fmt(s.max)}`;
+    syncSlidersToUnits(); updateLabels();
+    await elevLayer.repaint();
+  }
+});
+
+document.getElementById("resetBtn").addEventListener("click", async () => {
+  // Reset the range back to the full sampled extent of the current view.
+  const s = elevLayer.lastSampled || await elevLayer.sampleVisible();
+  if (s) {
+    elevLayer.lastSampled = s;
+    MIN_M = s.min; MAX_M = s.max;
+    setSliderBounds(s.min, s.max);
+    sampledRangeEl.textContent = `${fmt(s.min)} – ${fmt(s.max)}`;
+  }
+  syncSlidersToUnits(); updateLabels();
+  await elevLayer.repaint();
+});
+
+function setUnits(feet) {
+  useFeet = feet;
+  document.getElementById("unitM").classList.toggle("active", !feet);
+  document.getElementById("unitFt").classList.toggle("active", feet);
+  syncSlidersToUnits(); updateLabels();
+  if (elevLayer.lastSampled) {
+    sampledRangeEl.textContent = `${fmt(elevLayer.lastSampled.min)} – ${fmt(elevLayer.lastSampled.max)}`;
+  }
+}
+document.getElementById("unitM").addEventListener("click", () => setUnits(false));
+document.getElementById("unitFt").addEventListener("click", () => setUnits(true));
+
+buildGradientBar();
+setSliderBounds(MIN_M, MAX_M);  // sane defaults until the first view sample
+syncSlidersToUnits();
+updateLabels();
+</script>
+</body>
+</html>
